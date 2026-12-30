@@ -11,11 +11,21 @@ Biblioteca C++ para Raspberry Pi Pico W (RP2040, 2 MiB) con Arduino-Pico. Permit
 
 **Configura la placa en un lugar de confianza.** El AP es abierto y usa HTTP. Una persona cercana podría leer la contraseña en tránsito o cambiar la red de destino mientras el AP esté activo.
 
+## Cambiar el nombre de la Pico
+
+En el panel, abre **Nombre del dispositivo** y escribe un nombre único, por ejemplo `pico-salon`. Admite de 1 a 24 letras ASCII, números y guiones interiores. El panel muestra la dirección resultante. Pulsa **Guardar nombre y reiniciar** y espera a que vuelva a la red.
+
+- Desde el router, abre la nueva dirección, por ejemplo `http://pico-salon.local/`. Si el router conserva el nombre anterior en su lista de clientes, consulta la IP por USB.
+- En modo AP, conéctate al nuevo nombre de red. La dirección del panel sigue siendo `http://192.168.4.1/`. Si usas un QR, vuelve a generarlo con el nuevo nombre.
+- El cambio se conserva al reiniciar y al actualizar por OTA. Los datos del router se guardan por separado. Escribe el nombre original para volver al valor del sketch.
+
+Cualquier persona con acceso al panel puede cambiar el nombre y provocar un reinicio. Mantén el panel en una red de confianza.
+
 ### QR de la placa PicoW-7B162B
 
 <img src="docs/PicoW-7B162B.png" width="264" alt="Conectar al AP abierto PicoW-7B162B">
 
-Este QR conecta a la red abierta de esa placa. Una vez conectada al router, abre [PicoW-7B162B.local](http://picow-7b162b.local/) desde la misma red. Si tu móvil recuerda la versión anterior con contraseña, olvida esa red y vuelve a escanearlo. Para otra placa, [genera tu propio QR](#generar-un-qr-wi-fi).
+Este QR funciona mientras la placa conserve su nombre original. Una vez conectada al router, abre [PicoW-7B162B.local](http://picow-7b162b.local/) desde la misma red. Si tu móvil recuerda la versión anterior con contraseña, olvida esa red y vuelve a escanearlo. Para otra placa, [genera tu propio QR](#generar-un-qr-wi-fi).
 
 ## Primer arranque
 
@@ -55,7 +65,7 @@ Abre `dist/Portal/wifi.png` y escanéalo. Si usas otro sketch, añade `--sketch 
 
 1. Cambia el sketch y ejecuta `python3 tools/device.py build` conservando las claves originales.
 2. Abre el panel en la IP de la Pico, desde su AP o desde tu red local. Elige `dist/Portal/Portal.bin.signed`.
-3. Pulsa **Instalar actualización**. Mantén la alimentación hasta que termine el reinicio. El archivo UF2 se utiliza para USB.
+3. Pulsa **Instalar actualización**. Mantén la alimentación hasta que termine el reinicio. El archivo UF2 se utiliza para USB. Vuelve a cargar el panel tras el reinicio y comprueba la versión al pie de la página.
 
 El script comprueba la firma y que el contenido coincide con el binario compilado. La placa escribe por bloques en LittleFS y usa [Updater de Arduino-Pico](https://arduino-pico.readthedocs.io/en/latest/ota.html) con RSA-2048 y SHA-256. Solo se admite firmware firmado sin comprimir. Se reservan 32 KiB libres para el sistema de archivos. El límite superior de la imagen firmada es 992 KiB y puede ser menor si ya hay otros archivos.
 
@@ -97,6 +107,8 @@ Para sustituir el ejemplo por tu propia aplicación **mediante OTA**, copia prim
 | `Mode::Station` | Solo usa la red guardada. Si falla al arrancar, `begin()` devuelve `false`. |
 
 - `begin(nombreAP, modo, formatOnFail)` monta LittleFS e inicia el servicio. El último parámetro es `false` por defecto. Usa `true` solo si aceptas formatear la partición ante un error de montaje.
+- `deviceName()` devuelve el nombre activo. `saveName("pico-salon")` guarda una etiqueta válida en `/pwc.name` para el próximo arranque. La biblioteca configura el nombre DHCP y el SSID del AP. El ejemplo Portal anuncia `network.deviceName()` por mDNS mediante SimpleMDNS.
+- `GET /name` y `GET /version` devuelven el nombre activo y la versión de la biblioteca. `POST /name` recibe el nombre sin salto de línea con `Content-Type: application/octet-stream` y reinicia la placa si cambia.
 - `saveWiFi(ssid, password)` y `forgetWiFi()` modifican la configuración con LittleFS montado. Reinicia para aplicarla. Se reservan `/pwc.wifi`, `/pwc.tmp` y `/firmware.bin`.
 - Con el puerto 80, el AP responde a consultas DNS y redirige las comprobaciones HTTP de portal cautivo. Con otro puerto abre manualmente la dirección de la placa con ese puerto. La lista se obtiene al iniciar el AP y muestra hasta 32 redes.
 - `poll()` atiende una conexión a la vez. Llámalo desde el núcleo 0. La asociación Wi-Fi y los reintentos pueden bloquear el bucle varios segundos.

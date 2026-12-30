@@ -17,6 +17,7 @@ extern UpdaterVerifyClass& updaterSigningVerifier;
 }
 
 namespace {
+constexpr char nameFile[] = "/pwc.name";
 constexpr char wifiFile[] = "/pwc.wifi";
 constexpr char nextFile[] = "/pwc.tmp";
 
@@ -28,6 +29,18 @@ bool splitCredentials(char* data, size_t size, char*& password) {
     *password++ = 0;
     return printable(data, 1, 32) && printable(password, 8, 63);
 }
+}
+
+bool PicoWConnect::saveName(const char* name) {
+    if (!name || !validName(name, strlen(name))) return false;
+    if (defaultName_ == name) return !LittleFS.exists(nameFile) || LittleFS.remove(nameFile);
+    File f = LittleFS.open(nextFile, "w");
+    if (!f) return false;
+    bool ok = f.print(name) == strlen(name);
+    f.close();
+    if (ok && LittleFS.rename(nextFile, nameFile)) return true;
+    LittleFS.remove(nextFile);
+    return false;
 }
 
 bool PicoWConnect::saveWiFi(const char* ssid, const char* password) {
@@ -122,7 +135,17 @@ bool PicoWConnect::begin(const char* name, Mode mode, bool formatOnFail) {
         return false;
     LittleFS.setConfig(LittleFSConfig(formatOnFail));
     if (!LittleFS.begin()) return false;
+    defaultName_ = name;
     name_ = name;
+    File saved = LittleFS.open(nameFile, "r");
+    if (saved) {
+        char data[25] = {};
+        size_t n = saved.size();
+        if (n < sizeof(data) && saved.read(reinterpret_cast<uint8_t*>(data), n) == n &&
+            validName(data, n)) name_ = data;
+        saved.close();
+    }
+    if (validName(deviceName(), name_.length())) WiFi.setHostname(deviceName());
     mode_ = mode;
     if (mode == Mode::AccessPoint || !connect()) {
         if (mode == Mode::Station || !startAP()) return false;
@@ -167,7 +190,7 @@ void PicoWConnect::closeClient() {
         LittleFS.remove("/firmware.bin");
     }
     client_.stop(300);
-    active_ = uploading_ = readingBody_ = false;
+    active_ = uploading_ = renaming_ = readingBody_ = false;
     used_ = remaining_ = 0;
 }
 
@@ -186,6 +209,13 @@ void PicoWConnect::dispatch() {
     switch (route) {
     case Route::Home:
         return reply(200, portalHTML, true);
+    case Route::Name:
+        return reply(200, deviceName());
+    case Route::Version:
+        return reply(200, version());
+    case Route::Rename:
+        renaming_ = true;
+        break;
     case Route::Info:
         return reply(200, info_);
     case Route::Status:
@@ -260,6 +290,14 @@ void PicoWConnect::serve() {
     }
     used_ += n;
     if (remaining_) return;
+    if (renaming_) {
+        if (!validName(buffer_, used_)) return reply(400, "Nombre no válido.");
+        buffer_[used_] = 0;
+        if (name_ == buffer_) return reply(200, "El nombre ya está en uso en esta Pico.");
+        if (!saveName(buffer_)) return reply(500, "No se pudo guardar el nombre.");
+        restart_ = true;
+        return reply(200, "Nombre guardado. Reiniciando la Pico…");
+    }
     char* password;
     if (!splitCredentials(buffer_, used_, password)) return reply(400, "SSID o contraseña inválidos.");
     if (!saveWiFi(buffer_, password)) return reply(500, "Error al guardar la red.");

@@ -3,13 +3,11 @@
 
 PicoWConnect network;
 bool ready = false;
-String apName;
 
 void setup() {
   Serial.begin(115200);
   pinMode(LED_BUILTIN, OUTPUT);
-  apName = "PicoW-" + String(rp2040.getChipID()).substring(10);
-  WiFi.setHostname(apName.c_str());
+  String apName = "PicoW-" + String(rp2040.getChipID()).substring(10);
   ready = network.begin(apName.c_str(), PicoWConnect::Mode::Auto, true);
 }
 
@@ -19,7 +17,7 @@ void loop() {
   if (ready) network.poll();
   const bool ap = network.isAP();
   static bool announced = false;
-  if (ready && !ap && !announced && WiFi.connected() && MDNS.begin(apName.c_str())) {
+  if (ready && !ap && !announced && WiFi.connected() && MDNS.begin(network.deviceName())) {
     MDNS.addService("http", "tcp", 80);
     announced = true;
   }
@@ -31,8 +29,9 @@ void loop() {
   if (Serial && (!hadSerial || millis() - previous >= 5000)) {
     previous = millis();
     if (ready) {
-      Serial.printf("PicoWConnect 0.2.1 | %s | http://%s/ | %s\n",
-                    ap ? apName.c_str() : "STA", network.ip().toString().c_str(),
+      Serial.printf("PicoWConnect %s | %s | %s | http://%s/ | %s\n",
+                    network.version(), network.deviceName(), ap ? "AP" : "STA",
+                    network.ip().toString().c_str(),
                     network.connectionInfo());
     } else {
       Serial.println("Error al iniciar PicoWConnect. Comprueba LittleFS y el Wi-Fi.");

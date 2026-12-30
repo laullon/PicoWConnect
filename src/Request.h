@@ -5,12 +5,23 @@
 #include <strings.h>
 
 namespace picowconnect {
-enum class Route { Invalid, Home, Status, Info, WiFi, Update, Networks, Probe };
+enum class Route { Invalid, Home, Status, Info, Version, Name, Rename, WiFi, Update, Networks, Probe };
 
 inline bool printable(const char* value, size_t minLen, size_t maxLen) {
     if (!value || strlen(value) < minLen || strlen(value) > maxLen) return false;
     for (; *value; ++value)
         if (uint8_t(*value) < 32 || *value == 127) return false;
+    return true;
+}
+
+// A single ASCII label that works as an SSID, DHCP hostname and mDNS name.
+inline bool validName(const char* name, size_t size) {
+    if (!name || size == 0 || size > 24 || name[0] == '-' || name[size-1] == '-') return false;
+    for (size_t i = 0; i < size; ++i) {
+        char c = name[i];
+        if (c != '-' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+            !(c >= '0' && c <= '9')) return false;
+    }
     return true;
 }
 
@@ -25,6 +36,9 @@ inline Route parse(char* request, size_t& length) {
         (strstr(request, " HTTP/1.1") || strstr(request, " HTTP/1.0"))) route = Route::Probe;
     if (!strcmp(request, "GET /networks HTTP/1.1")) route = Route::Networks;
     if (!strcmp(request, "GET / HTTP/1.1") || !strcmp(request, "GET / HTTP/1.0")) route = Route::Home;
+    if (!strcmp(request, "GET /name HTTP/1.1")) route = Route::Name;
+    if (!strcmp(request, "POST /name HTTP/1.1")) route = Route::Rename;
+    if (!strcmp(request, "GET /version HTTP/1.1")) route = Route::Version;
     if (!strcmp(request, "GET /info HTTP/1.1")) route = Route::Info;
     if (!strcmp(request, "GET /status HTTP/1.1")) route = Route::Status;
     if (!strcmp(request, "POST /wifi HTTP/1.1")) route = Route::WiFi;
@@ -58,9 +72,10 @@ inline Route parse(char* request, size_t& length) {
         line = next + 2;
     }
     if (strcmp(line, "\r\n")) return Route::Invalid;
-    if (route != Route::WiFi && route != Route::Update)
+    if (route != Route::WiFi && route != Route::Update && route != Route::Rename)
         return length == 0 ? route : Route::Invalid;
     if (!binary) return Route::Invalid;
+    if (route == Route::Rename && (length == 0 || length > 24)) return Route::Invalid;
     if (route == Route::WiFi && (length < 10 || length > 96)) return Route::Invalid;
     if (route == Route::Update && (length < 4356 || length > 1015808)) return Route::Invalid;
     return route;

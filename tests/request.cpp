@@ -14,6 +14,18 @@ int main() {
     const std::string wifi = "POST /wifi HTTP/1.1\r\n";
     const std::string size = "Content-Length: ";
     assert(request("GET / HTTP/1.1\r\nHost: pico\r\n\r\n") == Route::Home);
+    assert(request("GET /name HTTP/1.1\r\n\r\n") == Route::Name);
+    assert(request("GET /version HTTP/1.1\r\n\r\n") == Route::Version);
+    const auto rename = "POST /name HTTP/1.1\r\n" + binary + size;
+    assert(request(rename + "24\r\n\r\n") == Route::Rename);
+    assert(request(rename + "0\r\n\r\n") == Route::Invalid);
+    assert(request(rename + "25\r\n\r\n") == Route::Invalid);
+    assert(request("POST /name HTTP/1.1\r\nContent-Length: 3\r\n\r\n") == Route::Invalid);
+    for (auto good : {"a", "Sala-2", "PicoW-7B162B", "abcdefghijklmnopqrstuvwx"})
+        assert(validName(good, strlen(good)));
+    for (auto bad : {"", "-pico", "pico-", "mi pico", "pico.local", "a/b", "abcdefghijklmnopqrstuvwxy"})
+        assert(!validName(bad, strlen(bad)));
+    assert(!validName("aa\0bb", 5));
     assert(request("GET /info HTTP/1.1\r\n\r\n") == Route::Info);
     assert(request("GET /status HTTP/1.1\r\n\r\n") == Route::Status);
     assert(request("GET /generate_204 HTTP/1.1\r\n\r\n") == Route::Probe);

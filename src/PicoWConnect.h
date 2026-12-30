@@ -11,6 +11,9 @@ public:
     PicoWConnect& operator=(const PicoWConnect&) = delete;
 
     bool begin(const char* apName, Mode mode = Mode::Auto, bool formatOnFail = false);
+    static constexpr const char* version() { return "0.3.0"; }
+    const char* deviceName() const { return name_.c_str(); }
+    bool saveName(const char* name);
     bool saveWiFi(const char* ssid, const char* password);
     bool forgetWiFi();
     void poll();
@@ -31,10 +34,11 @@ private:
     WiFiClient client_;
     DNSServer dns_;
     bool captive_ = false;
-    String name_, networks_;
+    String name_, defaultName_, networks_;
     const char* info_ = "Punto de acceso";
     Mode mode_ = Mode::Auto;
     bool ap_ = false, running_ = false, uploading_ = false, active_ = false;
+    bool renaming_ = false;
     bool readingBody_ = false, restart_ = false;
     uint32_t lastTry_ = 0, lastByte_ = 0, started_ = 0;
     size_t used_ = 0, remaining_ = 0;
