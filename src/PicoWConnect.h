@@ -15,6 +15,7 @@ public:
     bool forgetWiFi();
     void poll();
     bool isAP() const { return ap_; }
+    const char* connectionInfo() const { return info_; }
     bool updating() const { return uploading_; }
     IPAddress ip() const { return ap_ ? WiFi.softAPIP() : WiFi.localIP(); }
 
@@ -31,6 +32,7 @@ private:
     DNSServer dns_;
     bool captive_ = false;
     String name_, networks_;
+    const char* info_ = "Punto de acceso";
     Mode mode_ = Mode::Auto;
     bool ap_ = false, running_ = false, uploading_ = false, active_ = false;
     bool readingBody_ = false, restart_ = false;

@@ -14,6 +14,7 @@ int main() {
     const std::string wifi = "POST /wifi HTTP/1.1\r\n";
     const std::string size = "Content-Length: ";
     assert(request("GET / HTTP/1.1\r\nHost: pico\r\n\r\n") == Route::Home);
+    assert(request("GET /info HTTP/1.1\r\n\r\n") == Route::Info);
     assert(request("GET /status HTTP/1.1\r\n\r\n") == Route::Status);
     assert(request("GET /generate_204 HTTP/1.1\r\n\r\n") == Route::Probe);
     assert(request("GET /hotspot-detect.html HTTP/1.0\r\n\r\n") == Route::Probe);

@@ -5,7 +5,7 @@
 #include <strings.h>
 
 namespace picowconnect {
-enum class Route { Invalid, Home, Status, WiFi, Update, Networks, Probe };
+enum class Route { Invalid, Home, Status, Info, WiFi, Update, Networks, Probe };
 
 inline bool printable(const char* value, size_t minLen, size_t maxLen) {
     if (!value || strlen(value) < minLen || strlen(value) > maxLen) return false;
@@ -25,6 +25,7 @@ inline Route parse(char* request, size_t& length) {
         (strstr(request, " HTTP/1.1") || strstr(request, " HTTP/1.0"))) route = Route::Probe;
     if (!strcmp(request, "GET /networks HTTP/1.1")) route = Route::Networks;
     if (!strcmp(request, "GET / HTTP/1.1") || !strcmp(request, "GET / HTTP/1.0")) route = Route::Home;
+    if (!strcmp(request, "GET /info HTTP/1.1")) route = Route::Info;
     if (!strcmp(request, "GET /status HTTP/1.1")) route = Route::Status;
     if (!strcmp(request, "POST /wifi HTTP/1.1")) route = Route::WiFi;
     if (!strcmp(request, "POST /update HTTP/1.1")) route = Route::Update;

@@ -1,5 +1,6 @@
 #include "PicoWConnect.h"
 #include <LittleFS.h>
+#include <pico/cyw43_arch.h>
 #include <Updater.h>
 #include <Updater_Signing.h>
 #if !ARDUINO_SIGNING
@@ -48,7 +49,12 @@ bool PicoWConnect::forgetWiFi() {
 bool PicoWConnect::connect() {
     File f = LittleFS.open(wifiFile, "r");
     char data[97], *password;
-    if (!f || f.size() > 96) return false;
+    if (!f) {
+        info_ = LittleFS.exists(wifiFile) ? "Error de lectura de la red guardada." : "Sin red guardada.";
+        return false;
+    }
+    info_ = "Datos de red guardados no válidos.";
+    if (f.size() > 96) return false;
     size_t size = f.size();
     if (f.read(reinterpret_cast<uint8_t*>(data), size) != size ||
         !splitCredentials(data, size, password)) return false;
@@ -59,9 +65,25 @@ bool PicoWConnect::connect() {
     WiFi.setTimeout(12000);
     WiFi.begin(data, password);
     uint32_t start = millis();
-    while (!WiFi.connected() && millis() - start < 8000) delay(20);
+    int link = CYW43_LINK_DOWN;
+    while (!WiFi.connected() && millis() - start < 15000) {
+        link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (link == CYW43_LINK_BADAUTH || link == CYW43_LINK_NONET) break;
+        delay(50);
+    }
     ap_ = false;
-    if (WiFi.connected()) return true;
+    if (WiFi.connected()) {
+        info_ = "Conectada al router.";
+        return true;
+    }
+    if (link == CYW43_LINK_BADAUTH)
+        info_ = "Falló la autenticación. Revisa la contraseña y el modo WPA2.";
+    else if (link == CYW43_LINK_NONET)
+        info_ = "No se encontró la red guardada. Comprueba el nombre y la banda de 2,4 GHz.";
+    else if (link == CYW43_LINK_JOIN && cyw43_state.wifi_join_state == 1)
+        info_ = "Wi-Fi asociado, sin dirección IP. Comprueba el DHCP del router.";
+    else
+        info_ = "No se pudo conectar a la red guardada. Revisa la señal, WPA2 y la contraseña.";
     WiFi.disconnect();
     return false;
 }
@@ -164,6 +186,8 @@ void PicoWConnect::dispatch() {
     switch (route) {
     case Route::Home:
         return reply(200, portalHTML, true);
+    case Route::Info:
+        return reply(200, info_);
     case Route::Status:
         return reply(200, ap_ ? "AP" : "STA");
     case Route::Networks:

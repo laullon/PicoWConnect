@@ -7,7 +7,7 @@ Biblioteca C++ para Raspberry Pi Pico W (RP2040, 2 MiB) con Arduino-Pico. Permit
 1. Si el LED parpadea, conéctate a la red abierta `PicoW-XXXXXX`. Acepta mantener la conexión sin Internet.
 2. Si el móvil no abre la configuración automáticamente, visita [http://192.168.4.1/](http://192.168.4.1/).
 3. Elige tu Wi-Fi WPA2 de 2,4 GHz o selecciona **Otra red…** y escribe su nombre. Introduce solo la contraseña del router y pulsa **Guardar y conectar**.
-4. La Pico se reinicia. Si conecta, el AP se apaga y el LED queda encendido. Vuelve a tu Wi-Fi. Consulta la IP de la placa en el router o en el monitor serie USB a 115200 baudios.
+4. La Pico se reinicia. Si conecta, el AP se apaga y el LED queda encendido. Vuelve a tu Wi-Fi y abre `http://PicoW-XXXXXX.local/` con el nombre de tu placa. El ejemplo usa ese nombre para DHCP y anuncia el panel mediante mDNS. Si tu red no resuelve nombres locales, busca la IP en el router o en el monitor serie USB a 115200 baudios.
 
 **Configura la placa en un lugar de confianza.** El AP es abierto y usa HTTP. Una persona cercana podría leer la contraseña en tránsito o cambiar la red de destino mientras el AP esté activo.
 
@@ -15,7 +15,7 @@ Biblioteca C++ para Raspberry Pi Pico W (RP2040, 2 MiB) con Arduino-Pico. Permit
 
 <img src="docs/PicoW-7B162B.png" width="264" alt="Conectar al AP abierto PicoW-7B162B">
 
-Este QR conecta a la red abierta de esa placa. Si tu móvil recuerda la versión anterior con contraseña, olvida esa red y vuelve a escanearlo. Para otra placa, [genera tu propio QR](#generar-un-qr-wi-fi).
+Este QR conecta a la red abierta de esa placa. Una vez conectada al router, abre [PicoW-7B162B.local](http://picow-7b162b.local/) desde la misma red. Si tu móvil recuerda la versión anterior con contraseña, olvida esa red y vuelve a escanearlo. Para otra placa, [genera tu propio QR](#generar-un-qr-wi-fi).
 
 ## Primer arranque
 
@@ -37,7 +37,7 @@ Si ya tienes el núcleo instalado puedes omitir los dos comandos de Arduino CLI.
 2. Mantén pulsado BOOTSEL al conectar la Pico por USB. Suelta el botón y copia `dist/Portal/Portal.uf2` a la unidad `RPI-RP2`. El ejemplo puede formatear LittleFS si no se puede montar. Haz copia de los datos anteriores si necesitas conservarlos.
 3. Sigue los pasos para [conectar la Pico al router](#conectar-la-pico-al-router). El SSID admite de 1 a 32 bytes y la contraseña de 8 a 63 bytes.
 
-Si la red falla, vuelve a conectarte al AP y corrige los datos. El ejemplo intenta volver a la red guardada cada tres minutos si nadie está conectado al AP. Para cambiar de router mientras la red anterior sigue disponible, llama a `forgetWiFi()` desde tu aplicación y reinicia la placa, o arranca con la red anterior fuera de alcance.
+Si la red falla, vuelve a conectarte al AP. El panel muestra el último diagnóstico de conexión. También puedes consultarlo por USB o mediante `GET /info`. Si la red quedó guardada, la placa la vuelve a probar al arrancar. Si la asociación se completa, espera hasta 15 segundos para recibir una dirección IP. El ejemplo intenta volver a la red guardada cada tres minutos si nadie está conectado al AP. Para cambiar de router mientras la red anterior sigue disponible, llama a `forgetWiFi()` desde tu aplicación y reinicia la placa, o arranca con la red anterior fuera de alcance.
 
 ## Generar un QR Wi-Fi
 
@@ -100,7 +100,7 @@ Para sustituir el ejemplo por tu propia aplicación **mediante OTA**, copia prim
 - `saveWiFi(ssid, password)` y `forgetWiFi()` modifican la configuración con LittleFS montado. Reinicia para aplicarla. Se reservan `/pwc.wifi`, `/pwc.tmp` y `/firmware.bin`.
 - Con el puerto 80, el AP responde a consultas DNS y redirige las comprobaciones HTTP de portal cautivo. Con otro puerto abre manualmente la dirección de la placa con ese puerto. La lista se obtiene al iniciar el AP y muestra hasta 32 redes.
 - `poll()` atiende una conexión a la vez. Llámalo desde el núcleo 0. La asociación Wi-Fi y los reintentos pueden bloquear el bucle varios segundos.
-- `ip()`, `isAP()` y `updating()` exponen el estado. Diseña tu aplicación para dejar los actuadores en un estado seguro antes del reinicio.
+- `ip()`, `isAP()`, `connectionInfo()` y `updating()` exponen el estado. Diseña tu aplicación para dejar los actuadores en un estado seguro antes del reinicio.
 
 ## Pruebas
 

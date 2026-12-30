@@ -13,6 +13,7 @@ button:disabled{opacity:.5}output{display:block;position:sticky;bottom:15px;marg
 output:empty,[hidden]{display:none}small{display:block;color:#465e64;margin-top:12px}progress{width:100%;accent-color:#00665d}
 </style>
 <header><h1>PicoWConnect</h1><strong id="state">Conectando…</strong></header>
+<p id="info" role="status"></p>
 <form hidden id="wifi"><h2>Conecta tu Pico al Wi-Fi</h2><p>Elige una red WPA2 de 2,4 GHz.</p>
 <label hidden id="nearby">Redes cercanas<select id="networks"></select></label>
 <label id="manual">Nombre de la red<input id="ssid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
@@ -31,6 +32,7 @@ fetch('/status').then(r=>r.text()).then(mode=>{
  el('state').textContent=mode==='AP'?'Configurar':'Wi-Fi';
  el('wifi').hidden=mode!=='AP';
  el('advanced').open=mode==='STA';
+ fetch('/info').then(r=>r.text()).then(text=>el('info').textContent=text).catch(()=>{});
  if(mode==='AP')fetch('/networks').then(r=>r.ok?r.text():'').then(data=>{
   const names=[...new Set(data.split('\n').filter(Boolean))].sort();
   if(!names.length)return;
