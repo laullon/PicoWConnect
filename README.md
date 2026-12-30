@@ -20,11 +20,29 @@ Si ya tienes el núcleo instalado puedes omitir los dos comandos de Arduino CLI.
 
 1. Ejecuta `init` una sola vez. Guarda una copia privada de `DeviceSecrets.h`, `public.key` y `private.key` en `examples/Portal/`. Cada instalación genera sus propias claves.
 2. Mantén pulsado BOOTSEL al conectar la Pico por USB. Suelta el botón y copia `dist/Portal/Portal.uf2` a la unidad `RPI-RP2`. El ejemplo puede formatear LittleFS si no se puede montar. Haz copia de los datos anteriores si necesitas conservarlos.
-3. Conéctate a la red `PicoW-XXXXXX` con el valor de `AP_PASSWORD` de `DeviceSecrets.h`. Acepta seguir conectado sin Internet. El LED parpadea en modo AP.
+3. Escanea [el QR que generes para tu placa](#generar-un-qr-wi-fi) o conéctate a la red `PicoW-XXXXXX` con el valor de `AP_PASSWORD` de `DeviceSecrets.h`. Acepta seguir conectado sin Internet. El LED parpadea en modo AP.
 4. Abre [el panel de la placa](http://192.168.4.1/). Introduce `ADMIN_KEY` y los datos de tu red WPA2 de 2,4 GHz. El SSID admite de 1 a 32 bytes y la contraseña de 8 a 63 bytes.
 5. Al guardar, la placa se reinicia. Vuelve a tu red y consulta la IP asignada en el router o en el monitor serie USB a 115200 baudios. Con la conexión activa el LED se queda encendido.
 
 Si la red falla, vuelve a conectarte al AP y corrige los datos. El ejemplo intenta volver a la red guardada cada tres minutos si nadie está conectado al AP. Para cambiar de router mientras la red anterior sigue disponible, llama a `forgetWiFi()` desde tu aplicación y reinicia la placa, o arranca con la red anterior fuera de alcance.
+
+## Generar un QR Wi-Fi
+
+Sustituye `PicoW-XXXXXX` por el nombre exacto de la red que anuncia la placa por USB. El generador usa la contraseña local creada por `init`. Solo hace falta instalar Segno para esta función.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install segno==1.6.6
+.venv/bin/python tools/device.py qr --ssid PicoW-XXXXXX
+```
+
+Abre `dist/Portal/wifi.png` y escanéalo. Git ignora esta carpeta porque cada QR incluye la contraseña del AP. Si usas otro sketch, añade `--sketch ../MiSensor`.
+
+**Ejemplo con una red ficticia**
+
+Este QR representa la red `PicoW-DEMO`. Para conectarte a tu Pico usa el archivo que generaste en el paso anterior.
+
+<img src="docs/wifi-demo.png" width="264" alt="QR de ejemplo para la red ficticia PicoW-DEMO">
 
 ## Actualización por Wi-Fi
 

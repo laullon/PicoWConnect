@@ -13,3 +13,4 @@ __pycache__/
 DeviceSecrets.h
 access.txt
 .env*
+.venv/
