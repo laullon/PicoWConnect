@@ -1,0 +1,38 @@
+#pragma once
+#include <Arduino.h>
+#include <WiFi.h>
+
+class PicoWConnect {
+public:
+    enum class Mode { Auto, AccessPoint, Station };
+    explicit PicoWConnect(uint16_t port = 80) : server_(port) {}
+    PicoWConnect(const PicoWConnect&) = delete;
+    PicoWConnect& operator=(const PicoWConnect&) = delete;
+
+    bool begin(const char* apName, const char* apPassword, const char* adminKey,
+               Mode mode = Mode::Auto, bool formatOnFail = false);
+    bool saveWiFi(const char* ssid, const char* password);
+    bool forgetWiFi();
+    void poll();
+    bool isAP() const { return ap_; }
+    bool updating() const { return uploading_; }
+    IPAddress ip() const { return ap_ ? WiFi.softAPIP() : WiFi.localIP(); }
+
+private:
+    bool connect();
+    bool startAP();
+    void serve();
+    void dispatch();
+    void reply(int status, const char* message, bool html = false);
+    void closeClient();
+
+    WiFiServer server_;
+    WiFiClient client_;
+    String name_, password_, key_;
+    Mode mode_ = Mode::Auto;
+    bool ap_ = false, running_ = false, uploading_ = false, active_ = false;
+    bool readingBody_ = false, restart_ = false;
+    uint32_t lastTry_ = 0, lastByte_ = 0, started_ = 0;
+    size_t used_ = 0, remaining_ = 0;
+    char buffer_[3072];
+};

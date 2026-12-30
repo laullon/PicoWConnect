@@ -1,0 +1,15 @@
+.DS_Store
+*.key
+*.pem
+*.bin*
+*.uf2
+*.elf
+*.map
+*.hex
+*.log
+build/
+dist/
+__pycache__/
+DeviceSecrets.h
+access.txt
+.env*

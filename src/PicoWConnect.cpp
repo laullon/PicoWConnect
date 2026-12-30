@@ -1,0 +1,218 @@
+#include "PicoWConnect.h"
+#include <LittleFS.h>
+#include <Updater.h>
+#include <Updater_Signing.h>
+#if !ARDUINO_SIGNING
+#error "Run python3 tools/device.py init to enable signed builds"
+#endif
+#include "Request.h"
+#include "Portal.h"
+
+using namespace picowconnect;
+static_assert(FS_END - FS_START == 1048576 && FS_START == 269479936,
+              "Select Pico W, 2 MB (Sketch: 1 MB, FS: 1 MB)");
+namespace esp8266 {
+extern UpdaterVerifyClass& updaterSigningVerifier;
+}
+
+namespace {
+constexpr char wifiFile[] = "/pwc.wifi";
+constexpr char nextFile[] = "/pwc.tmp";
+
+bool splitCredentials(char* data, size_t size, char*& password) {
+    if (memchr(data, 0, size)) return false;
+    data[size] = 0;
+    password = strchr(data, '\n');
+    if (!password) return false;
+    *password++ = 0;
+    return printable(data, 1, 32) && printable(password, 8, 63);
+}
+}
+
+bool PicoWConnect::saveWiFi(const char* ssid, const char* password) {
+    if (!printable(ssid, 1, 32) || !printable(password, 8, 63)) return false;
+    File f = LittleFS.open(nextFile, "w");
+    if (!f) return false;
+    bool ok = f.print(ssid) == strlen(ssid) && f.write('\n') == 1 &&
+              f.print(password) == strlen(password);
+    f.close();
+    if (ok && LittleFS.rename(nextFile, wifiFile)) return true;
+    LittleFS.remove(nextFile);
+    return false;
+}
+
+bool PicoWConnect::forgetWiFi() {
+    return !LittleFS.exists(wifiFile) || LittleFS.remove(wifiFile);
+}
+
+bool PicoWConnect::connect() {
+    File f = LittleFS.open(wifiFile, "r");
+    char data[97], *password;
+    if (!f || f.size() > 96) return false;
+    size_t size = f.size();
+    if (f.read(reinterpret_cast<uint8_t*>(data), size) != size ||
+        !splitCredentials(data, size, password)) return false;
+    f.close();
+    WiFi.disconnectAP();
+    WiFi.disconnect();
+    WiFi.mode(WIFI_STA);
+    WiFi.setTimeout(12000);
+    WiFi.begin(data, password);
+    uint32_t start = millis();
+    while (!WiFi.connected() && millis() - start < 8000) delay(20);
+    ap_ = false;
+    if (WiFi.connected()) return true;
+    WiFi.disconnect();
+    return false;
+}
+
+bool PicoWConnect::startAP() {
+    WiFi.disconnect();
+    WiFi.disconnectAP();
+    WiFi.mode(WIFI_AP);
+    IPAddress address(192, 168, 4, 1);
+    WiFi.softAPConfig(address, address, IPAddress(255, 255, 255, 0));
+    ap_ = WiFi.softAP(name_.c_str(), password_.c_str());
+    return ap_;
+}
+
+bool PicoWConnect::begin(const char* name, const char* password, const char* key,
+                         Mode mode, bool formatOnFail) {
+    if (running_ || !printable(name, 1, 32) || !printable(password, 8, 63) ||
+        !printable(key, 16, 64) || esp8266::updaterSigningVerifier.length() != 256)
+        return false;
+    LittleFS.setConfig(LittleFSConfig(formatOnFail));
+    if (!LittleFS.begin()) return false;
+    name_ = name;
+    password_ = password;
+    key_ = key;
+    mode_ = mode;
+    if (mode == Mode::AccessPoint || !connect()) {
+        if (mode == Mode::Station || !startAP()) return false;
+    }
+    server_.begin();
+    lastTry_ = millis();
+    running_ = bool(server_);
+    return running_;
+}
+
+void PicoWConnect::poll() {
+    if (!running_) return;
+    if (restart_) {
+        delay(300);
+        rp2040.restart();
+        return;
+    }
+    const bool lost = !ap_ && !WiFi.connected() && millis() - lastTry_ > 5000;
+    const bool retry = ap_ && mode_ == Mode::Auto && !active_ &&
+                       millis() - lastTry_ > 180000;
+    if (lost || retry) {
+        lastTry_ = millis();
+        if (retry && (!LittleFS.exists(wifiFile) || WiFi.softAPgetStationNum())) return;
+        closeClient();
+        server_.end();
+        if (!connect() && mode_ == Mode::Auto) startAP();
+        server_.begin();
+        lastTry_ = millis();
+        return;
+    }
+    serve();
+}
+
+void PicoWConnect::closeClient() {
+    if (uploading_) {
+        Update.end(); // Incomplete transfers cannot be committed.
+        LittleFS.remove("/firmware.bin");
+    }
+    client_.stop(300);
+    active_ = uploading_ = readingBody_ = false;
+    used_ = remaining_ = 0;
+}
+
+void PicoWConnect::reply(int code, const char* message, bool html) {
+    client_.printf("HTTP/1.1 %d %s\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                   "X-Frame-Options: DENY\r\nContent-Type: %s; charset=utf-8\r\n"
+                   "Content-Length: %u\r\n\r\n", code, code == 200 ? "OK" : "Error",
+                   html ? "text/html" : "text/plain", unsigned(strlen(message)));
+    client_.print(message);
+    closeClient();
+}
+
+void PicoWConnect::dispatch() {
+    Route route = parse(buffer_, key_.c_str(), remaining_);
+    used_ = 0;
+    switch (route) {
+    case Route::Home:
+        return reply(200, portalHTML, true);
+    case Route::Status:
+        return reply(200, ap_ ? "AP" : "STA");
+    case Route::Denied:
+        return reply(403, "Clave de administración incorrecta.");
+    case Route::WiFi:
+        if (!ap_) return reply(403, "Conéctate al punto de acceso para configurar la red.");
+        break;
+    case Route::Update: {
+        if (Update.isRunning()) return reply(409, "Hay otra actualización en curso.");
+        LittleFS.remove("/firmware.bin");
+        FSInfo info;
+        if (!LittleFS.info(info) || info.usedBytes + remaining_ + 32768 > info.totalBytes ||
+            !Update.begin(remaining_, U_FLASH))
+            return reply(507, "Espacio insuficiente para el firmware.");
+        uploading_ = true;
+        break;
+    }
+    default:
+        return reply(400, "Petición o tamaño incorrecto.");
+    }
+    readingBody_ = true;
+}
+
+void PicoWConnect::serve() {
+    if (!active_) {
+        client_ = server_.accept();
+        if (!client_) return;
+        started_ = lastByte_ = millis();
+        active_ = true;
+    }
+    if (millis() - lastByte_ > 8000 || millis() - started_ > 180000 ||
+        (!client_.connected() && !client_.available())) return closeClient();
+
+    if (!readingBody_) {
+        for (int i = 0; i < 512 && client_.available(); ++i) {
+            int c = client_.read();
+            if (c <= 0 || used_ >= sizeof(buffer_) - 1) return reply(400, "Cabecera inválida.");
+            lastByte_ = millis();
+            buffer_[used_++] = char(c);
+            if (used_ >= 4 && !memcmp(buffer_ + used_ - 4, "\r\n\r\n", 4)) {
+                buffer_[used_] = 0;
+                return dispatch();
+            }
+        }
+        return;
+    }
+    if (!client_.available()) return;
+    size_t count = remaining_ < sizeof(buffer_) ? remaining_ : sizeof(buffer_);
+    int n = client_.read(buffer_ + used_, count);
+    if (n <= 0) return;
+    lastByte_ = millis();
+    remaining_ -= n;
+    if (uploading_) {
+        if (Update.write(reinterpret_cast<uint8_t*>(buffer_), n) != size_t(n))
+            return reply(500, "Error de escritura.");
+        if (remaining_) return;
+        uploading_ = false;
+        if (!Update.end()) {
+            LittleFS.remove("/firmware.bin");
+            return reply(422, "Firmware o firma inválidos.");
+        }
+        restart_ = true;
+        return reply(200, "Firma verificada. Reiniciando la Pico…");
+    }
+    used_ += n;
+    if (remaining_) return;
+    char* password;
+    if (!splitCredentials(buffer_, used_, password)) return reply(400, "SSID o contraseña inválidos.");
+    if (!saveWiFi(buffer_, password)) return reply(500, "Error al guardar la red.");
+    restart_ = true;
+    reply(200, "Red guardada. La Pico se reiniciará. Consulta la IP por USB o en el router.");
+}

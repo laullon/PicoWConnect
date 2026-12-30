@@ -1,0 +1,24 @@
+name: Pico W
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++17 -Wall -Wextra -Werror tests/request.cpp -o /tmp/request && /tmp/request
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install Arduino-Pico
+        env:
+          INDEX: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+        run: |
+          arduino-cli core update-index --additional-urls "$INDEX"
+          arduino-cli core install rp2040:rp2040@6.3.1 --additional-urls "$INDEX"
+      - name: Build with temporary keys
+        run: |
+          python3 tools/device.py init
+          python3 tools/device.py build
+          test -z "$(git ls-files --others --exclude-standard)"
