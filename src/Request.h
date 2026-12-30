@@ -5,7 +5,7 @@
 #include <strings.h>
 
 namespace picowconnect {
-enum class Route { Invalid, Home, Status, WiFi, Update, Denied };
+enum class Route { Invalid, Home, Status, WiFi, Update, Networks, Probe };
 
 inline bool printable(const char* value, size_t minLen, size_t maxLen) {
     if (!value || strlen(value) < minLen || strlen(value) > maxLen) return false;
@@ -15,19 +15,22 @@ inline bool printable(const char* value, size_t minLen, size_t maxLen) {
 }
 
 // The input is a NUL-terminated header block. Parse in place, without allocations.
-inline Route parse(char* request, const char* key, size_t& length) {
+inline Route parse(char* request, size_t& length) {
     length = 0;
     char* line = strstr(request, "\r\n");
     if (!line) return Route::Invalid;
     *line = 0;
     Route route = Route::Invalid;
-    if (!strcmp(request, "GET / HTTP/1.1")) route = Route::Home;
+    if (!strncmp(request, "GET /", 5) &&
+        (strstr(request, " HTTP/1.1") || strstr(request, " HTTP/1.0"))) route = Route::Probe;
+    if (!strcmp(request, "GET /networks HTTP/1.1")) route = Route::Networks;
+    if (!strcmp(request, "GET / HTTP/1.1") || !strcmp(request, "GET / HTTP/1.0")) route = Route::Home;
     if (!strcmp(request, "GET /status HTTP/1.1")) route = Route::Status;
     if (!strcmp(request, "POST /wifi HTTP/1.1")) route = Route::WiFi;
     if (!strcmp(request, "POST /update HTTP/1.1")) route = Route::Update;
     if (route == Route::Invalid) return route;
 
-    bool authenticated = false, sizeSeen = false;
+    bool binary = false, sizeSeen = false;
     for (line += 2; *line && *line != '\r';) {
         char* next = strstr(line, "\r\n");
         if (!next) return Route::Invalid;
@@ -37,9 +40,10 @@ inline Route parse(char* request, const char* key, size_t& length) {
         *value++ = 0;
         while (*value == ' ' || *value == '\t') ++value;
         if (!strcasecmp(line, "Transfer-Encoding")) return Route::Invalid;
-        if (!strcasecmp(line, "X-Pico-Key")) {
-            if (authenticated || strcmp(value, key)) return Route::Denied;
-            authenticated = true;
+        // Browser cross-origin forms cannot send this type without a preflight.
+        if (!strcasecmp(line, "Content-Type")) {
+            if (binary || strcasecmp(value, "application/octet-stream")) return Route::Invalid;
+            binary = true;
         }
         if (!strcasecmp(line, "Content-Length")) {
             if (sizeSeen || !*value) return Route::Invalid;
@@ -53,9 +57,9 @@ inline Route parse(char* request, const char* key, size_t& length) {
         line = next + 2;
     }
     if (strcmp(line, "\r\n")) return Route::Invalid;
-    if (route == Route::Home || route == Route::Status)
+    if (route != Route::WiFi && route != Route::Update)
         return length == 0 ? route : Route::Invalid;
-    if (!authenticated) return Route::Denied;
+    if (!binary) return Route::Invalid;
     if (route == Route::WiFi && (length < 10 || length > 96)) return Route::Invalid;
     if (route == Route::Update && (length < 4356 || length > 1015808)) return Route::Invalid;
     return route;

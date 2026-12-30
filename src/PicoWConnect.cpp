@@ -69,23 +69,38 @@ bool PicoWConnect::connect() {
 bool PicoWConnect::startAP() {
     WiFi.disconnect();
     WiFi.disconnectAP();
+    // Take one snapshot before starting the AP, so scanning never interrupts setup.
+    networks_ = "";
+    int count = WiFi.scanNetworks();
+    for (int i = 0; i < count && i < 32; ++i) {
+        const char* ssid = WiFi.SSID(i);
+        if (!ssid) continue;
+        char name[33] = {};
+        strncpy(name, ssid, 32);
+        if (!printable(name, 1, 32)) continue;
+        networks_ += name;
+        networks_ += '\n';
+    }
+    WiFi.scanDelete();
+    WiFi.disconnect();
     WiFi.mode(WIFI_AP);
     IPAddress address(192, 168, 4, 1);
     WiFi.softAPConfig(address, address, IPAddress(255, 255, 255, 0));
-    ap_ = WiFi.softAP(name_.c_str(), password_.c_str());
+    ap_ = WiFi.softAP(name_.c_str());
+    if (ap_ && server_.port() == 80) {
+        dns_.setTTL(0);
+        captive_ = dns_.start(53, "*", address);
+    }
     return ap_;
 }
 
-bool PicoWConnect::begin(const char* name, const char* password, const char* key,
-                         Mode mode, bool formatOnFail) {
-    if (running_ || !printable(name, 1, 32) || !printable(password, 8, 63) ||
-        !printable(key, 16, 64) || esp8266::updaterSigningVerifier.length() != 256)
+bool PicoWConnect::begin(const char* name, Mode mode, bool formatOnFail) {
+    if (running_ || !printable(name, 1, 32) ||
+        esp8266::updaterSigningVerifier.length() != 256)
         return false;
     LittleFS.setConfig(LittleFSConfig(formatOnFail));
     if (!LittleFS.begin()) return false;
     name_ = name;
-    password_ = password;
-    key_ = key;
     mode_ = mode;
     if (mode == Mode::AccessPoint || !connect()) {
         if (mode == Mode::Station || !startAP()) return false;
@@ -111,11 +126,16 @@ void PicoWConnect::poll() {
         if (retry && (!LittleFS.exists(wifiFile) || WiFi.softAPgetStationNum())) return;
         closeClient();
         server_.end();
+        if (captive_) {
+            dns_.stop();
+            captive_ = false;
+        }
         if (!connect() && mode_ == Mode::Auto) startAP();
         server_.begin();
         lastTry_ = millis();
         return;
     }
+    if (captive_) dns_.processNextRequest();
     serve();
 }
 
@@ -139,15 +159,21 @@ void PicoWConnect::reply(int code, const char* message, bool html) {
 }
 
 void PicoWConnect::dispatch() {
-    Route route = parse(buffer_, key_.c_str(), remaining_);
+    Route route = parse(buffer_, remaining_);
     used_ = 0;
     switch (route) {
     case Route::Home:
         return reply(200, portalHTML, true);
     case Route::Status:
         return reply(200, ap_ ? "AP" : "STA");
-    case Route::Denied:
-        return reply(403, "Clave de administración incorrecta.");
+    case Route::Networks:
+        if (!ap_) return reply(403, "Solo disponible durante la configuración.");
+        return reply(200, networks_.c_str());
+    case Route::Probe:
+        if (!captive_) return reply(404, "Ruta desconocida.");
+        client_.print("HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\n"
+                      "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return closeClient();
     case Route::WiFi:
         if (!ap_) return reply(403, "Conéctate al punto de acceso para configurar la red.");
         break;

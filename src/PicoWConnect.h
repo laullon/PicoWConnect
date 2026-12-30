@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
+#include <DNSServer.h>
 
 class PicoWConnect {
 public:
@@ -9,8 +10,7 @@ public:
     PicoWConnect(const PicoWConnect&) = delete;
     PicoWConnect& operator=(const PicoWConnect&) = delete;
 
-    bool begin(const char* apName, const char* apPassword, const char* adminKey,
-               Mode mode = Mode::Auto, bool formatOnFail = false);
+    bool begin(const char* apName, Mode mode = Mode::Auto, bool formatOnFail = false);
     bool saveWiFi(const char* ssid, const char* password);
     bool forgetWiFi();
     void poll();
@@ -28,7 +28,9 @@ private:
 
     WiFiServer server_;
     WiFiClient client_;
-    String name_, password_, key_;
+    DNSServer dns_;
+    bool captive_ = false;
+    String name_, networks_;
     Mode mode_ = Mode::Auto;
     bool ap_ = false, running_ = false, uploading_ = false, active_ = false;
     bool readingBody_ = false, restart_ = false;
