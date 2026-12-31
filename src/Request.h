@@ -5,7 +5,7 @@
 #include <strings.h>
 
 namespace picowconnect {
-enum class Route { Invalid, Home, Status, Info, Version, Name, Rename, WiFi, Update, Networks, Probe };
+enum class Route { Invalid, Home, Setup, Stats, Password, Configure, Status, Info, Version, Name, Rename, WiFi, Update, Networks, Probe };
 
 inline bool printable(const char* value, size_t minLen, size_t maxLen) {
     if (!value || strlen(value) < minLen || strlen(value) > maxLen) return false;
@@ -25,9 +25,17 @@ inline bool validName(const char* name, size_t size) {
     return true;
 }
 
+inline bool validPassword(const char* data, size_t length) {
+    if (!data || length < 8 || length > 64) return false;
+    for (size_t i = 0; i < length; ++i)
+        if (data[i] < '!' || data[i] > '~') return false;
+    return true;
+}
+
 // The input is a NUL-terminated header block. Parse in place, without allocations.
-inline Route parse(char* request, size_t& length) {
+inline Route parse(char* request, size_t& length, const char** password = nullptr) {
     length = 0;
+    if (password) *password = nullptr;
     char* line = strstr(request, "\r\n");
     if (!line) return Route::Invalid;
     *line = 0;
@@ -36,6 +44,12 @@ inline Route parse(char* request, size_t& length) {
         (strstr(request, " HTTP/1.1") || strstr(request, " HTTP/1.0"))) route = Route::Probe;
     if (!strcmp(request, "GET /networks HTTP/1.1")) route = Route::Networks;
     if (!strcmp(request, "GET / HTTP/1.1") || !strcmp(request, "GET / HTTP/1.0")) route = Route::Home;
+    if (!strcmp(request, "GET /home HTTP/1.1")) route = Route::Home;
+    if (!strcmp(request, "GET /setup HTTP/1.1") || !strcmp(request, "GET /setup/ HTTP/1.1") ||
+        !strcmp(request, "GET /setup HTTP/1.0")) route = Route::Setup;
+    if (!strcmp(request, "GET /stats HTTP/1.1")) route = Route::Stats;
+    if (!strcmp(request, "POST /ota-password HTTP/1.1")) route = Route::Password;
+    if (!strcmp(request, "POST /setup-ap HTTP/1.1")) route = Route::Configure;
     if (!strcmp(request, "GET /name HTTP/1.1")) route = Route::Name;
     if (!strcmp(request, "POST /name HTTP/1.1")) route = Route::Rename;
     if (!strcmp(request, "GET /version HTTP/1.1")) route = Route::Version;
@@ -54,6 +68,10 @@ inline Route parse(char* request, size_t& length) {
         if (!value) return Route::Invalid;
         *value++ = 0;
         while (*value == ' ' || *value == '\t') ++value;
+        if (!strcasecmp(line, "X-OTA-Password")) {
+            if (!password || *password || !validPassword(value, strlen(value))) return Route::Invalid;
+            *password = value;
+        }
         if (!strcasecmp(line, "Transfer-Encoding")) return Route::Invalid;
         // Browser cross-origin forms cannot send this type without a preflight.
         if (!strcasecmp(line, "Content-Type")) {
@@ -72,6 +90,10 @@ inline Route parse(char* request, size_t& length) {
         line = next + 2;
     }
     if (strcmp(line, "\r\n")) return Route::Invalid;
+    if (route == Route::Password)
+        return binary && (length == 1 || (length >= 8 && length <= 64)) ? route : Route::Invalid;
+    if (route == Route::Configure)
+        return binary && sizeSeen && length == 0 ? route : Route::Invalid;
     if (route != Route::WiFi && route != Route::Update && route != Route::Rename)
         return length == 0 ? route : Route::Invalid;
     if (!binary) return Route::Invalid;

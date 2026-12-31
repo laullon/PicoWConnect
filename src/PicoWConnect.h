@@ -11,8 +11,11 @@ public:
     PicoWConnect& operator=(const PicoWConnect&) = delete;
 
     bool begin(const char* apName, Mode mode = Mode::Auto, bool formatOnFail = false);
-    static constexpr const char* version() { return "0.3.0"; }
+    static constexpr const char* version() { return "0.4.0"; }
     const char* deviceName() const { return name_.c_str(); }
+    // Keep static HTML alive for the lifetime of the server. Last registration wins.
+    void setHomePage(const char* html) { home_ = html; render_ = nullptr; }
+    void onHome(String (*render)()) { render_ = render; home_ = nullptr; }
     bool saveName(const char* name);
     bool saveWiFi(const char* ssid, const char* password);
     bool forgetWiFi();
@@ -27,7 +30,11 @@ private:
     bool startAP();
     void serve();
     void dispatch();
-    void reply(int status, const char* message, bool html = false);
+    void reply(int status, const char* message, const char* type = "text/plain");
+    void sendStats();
+    const char* home_ = nullptr;
+    String (*render_)() = nullptr;
+    bool changingPassword_ = false, openSetup_ = false;
     void closeClient();
 
     WiFiServer server_;

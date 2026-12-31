@@ -8,6 +8,8 @@
 #endif
 #include "Request.h"
 #include "Portal.h"
+#include "OtaPassword.h"
+#include <pico/time.h>
 
 using namespace picowconnect;
 static_assert(FS_END - FS_START == 1048576 && FS_START == 269479936,
@@ -163,6 +165,16 @@ void PicoWConnect::poll() {
         rp2040.restart();
         return;
     }
+    if (openSetup_) {
+        openSetup_ = false;
+        server_.end();
+        if (!startAP()) {
+            if (!connect()) startAP();
+        }
+        server_.begin();
+        lastTry_ = millis();
+        return;
+    }
     const bool lost = !ap_ && !WiFi.connected() && millis() - lastTry_ > 5000;
     const bool retry = ap_ && mode_ == Mode::Auto && !active_ &&
                        millis() - lastTry_ > 180000;
@@ -190,25 +202,82 @@ void PicoWConnect::closeClient() {
         LittleFS.remove("/firmware.bin");
     }
     client_.stop(300);
+    changingPassword_ = false;
     active_ = uploading_ = renaming_ = readingBody_ = false;
     used_ = remaining_ = 0;
 }
 
-void PicoWConnect::reply(int code, const char* message, bool html) {
+void PicoWConnect::reply(int code, const char* message, const char* type) {
     client_.printf("HTTP/1.1 %d %s\r\nConnection: close\r\nCache-Control: no-store\r\n"
                    "X-Frame-Options: DENY\r\nContent-Type: %s; charset=utf-8\r\n"
                    "Content-Length: %u\r\n\r\n", code, code == 200 ? "OK" : "Error",
-                   html ? "text/html" : "text/plain", unsigned(strlen(message)));
+                   type, unsigned(strlen(message)));
     client_.print(message);
     closeClient();
 }
 
+namespace {
+String jsonString(const char* raw) {
+    String value;
+    value += '"';
+    if (raw) for (; *raw; ++raw) {
+        if (*raw == '"' || *raw == '\\') value += '\\';
+        value += uint8_t(*raw) < 32 ? '?' : *raw;
+    }
+    value += '"';
+    return value;
+}
+}
+
+void PicoWConnect::sendStats() {
+    FSInfo fs = {};
+    if (!LittleFS.info(fs)) return reply(500, "LittleFS no disponible.");
+    const bool linked = !ap_ && WiFi.connected();
+    String ssid = linked ? String(WiFi.SSID()) : String("");
+    char signal[16] = "null";
+    if (linked) snprintf(signal, sizeof(signal), "%ld", long(WiFi.RSSI()));
+    // Headers have been consumed. Reuse the receive buffer instead of the stack.
+    int n = snprintf(buffer_, sizeof(buffer_),
+        "{\"version\":\"%s\",\"name\":%s,\"mode\":\"%s\",\"ip\":\"%s\","
+        "\"ssid\":%s,\"rssi\":%s,\"uptime\":%lu,\"cpuMHz\":%u,"
+        "\"heapFree\":%u,\"heapTotal\":%u,\"fsUsed\":%u,\"fsTotal\":%u,"
+        "\"otaProtected\":%s,\"autoMode\":%s,\"info\":%s}",
+        version(), jsonString(deviceName()).c_str(), ap_ ? "AP" : "STA", ip().toString().c_str(),
+        jsonString(ssid.c_str()).c_str(), signal, (unsigned long)(time_us_64() / 1000000ULL),
+        unsigned(rp2040.f_cpu() / 1000000), unsigned(rp2040.getFreeHeap()), unsigned(rp2040.getTotalHeap()),
+        unsigned(fs.usedBytes), unsigned(fs.totalBytes), ota::enabled() ? "true" : "false",
+        mode_ == Mode::Auto ? "true" : "false", jsonString(info_).c_str());
+    if (n < 0 || size_t(n) >= sizeof(buffer_)) return reply(500, "Error de estadísticas.");
+    reply(200, buffer_, "application/json");
+}
+
 void PicoWConnect::dispatch() {
-    Route route = parse(buffer_, remaining_);
+    const char* password = nullptr;
+    Route route = parse(buffer_, remaining_, &password);
+    if (route == Route::Update || route == Route::Password) {
+        bool ok = ota::authorized(password);
+        memset(buffer_, 0, used_);
+        if (!ok) return reply(403, "Contraseña OTA incorrecta o ausente.");
+    }
     used_ = 0;
     switch (route) {
     case Route::Home:
-        return reply(200, portalHTML, true);
+        if (render_) {
+            String page = render_();
+            return reply(200, page.c_str(), "text/html");
+        }
+        return reply(200, home_ ? home_ : defaultHomeHTML, "text/html");
+    case Route::Setup:
+        return reply(200, setupHTML, "text/html");
+    case Route::Stats:
+        return sendStats();
+    case Route::Password:
+        changingPassword_ = true;
+        break;
+    case Route::Configure:
+        if (ap_ || mode_ != Mode::Auto) return reply(409, "Modo no compatible.");
+        openSetup_ = true;
+        return reply(200, "Abriendo la red de configuración…");
     case Route::Name:
         return reply(200, deviceName());
     case Route::Version:
@@ -225,7 +294,7 @@ void PicoWConnect::dispatch() {
         return reply(200, networks_.c_str());
     case Route::Probe:
         if (!captive_) return reply(404, "Ruta desconocida.");
-        client_.print("HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\n"
+        client_.print("HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/setup\r\n"
                       "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
         return closeClient();
     case Route::WiFi:
@@ -290,6 +359,16 @@ void PicoWConnect::serve() {
     }
     used_ += n;
     if (remaining_) return;
+    if (changingPassword_) {
+        bool remove = used_ == 1 && buffer_[0] == '-';
+        bool valid = remove || validPassword(buffer_, used_);
+        buffer_[used_] = 0;
+        bool saved = valid && ota::save(remove ? nullptr : buffer_);
+        memset(buffer_, 0, used_);
+        if (!valid) return reply(400, "La contraseña debe tener entre 8 y 64 caracteres ASCII sin espacios.");
+        if (!saved) return reply(500, "No se pudo guardar la contraseña OTA.");
+        return reply(200, remove ? "Contraseña OTA desactivada." : "Contraseña OTA guardada.");
+    }
     if (renaming_) {
         if (!validName(buffer_, used_)) return reply(400, "Nombre no válido.");
         buffer_[used_] = 0;

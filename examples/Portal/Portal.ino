@@ -1,5 +1,6 @@
 #include <PicoWConnect.h>
 #include <SimpleMDNS.h>
+#include "Home.h"
 
 PicoWConnect network;
 bool ready = false;
@@ -8,6 +9,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(LED_BUILTIN, OUTPUT);
   String apName = "PicoW-" + String(rp2040.getChipID()).substring(10);
+  network.setHomePage(appHome);
   ready = network.begin(apName.c_str(), PicoWConnect::Mode::Auto, true);
 }
 

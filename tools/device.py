@@ -60,7 +60,10 @@ def build(folder):
         raise SystemExit("Install arduino-cli or set ARDUINO_CLI to its path")
     for name in ("public.key", "private.key"):
         if not (folder / name).is_file():
-            raise SystemExit(f"Missing {name}. Run init first.")
+            raise SystemExit(
+                f"Missing {folder / name}. Restore the original keys for an existing Pico. "
+                "Use init only for a new signing identity. See docs/Firma-OTA.md."
+            )
     out = ROOT / "build" / folder.name
     target = ROOT / "dist" / folder.name
     out.mkdir(parents=True, exist_ok=True)
